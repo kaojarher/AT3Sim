@@ -1,0 +1,1554 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AT-3/AT-5 高級教練機 3D 模擬飛行系統 (OSM 地圖版)</title>
+    
+    <!-- Open Source Libraries: Three.js & Leaflet OSM -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <style>
+        :root {
+            --cockpit-bg: #1c2024;
+            --panel-border: #32383e;
+            --hud-color: #00ff66;
+            --mfd-bg: #030d06;
+            --text-glow: 0 0 6px rgba(0, 255, 102, 0.7);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #05070a;
+            font-family: 'Consolas', 'Courier New', monospace;
+            color: #fff;
+        }
+
+        /* 主模擬視窗與 3D 容器 */
+        #sim-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: center;
+        }
+
+        #three-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* 駕駛艙圓弧罩與風擋結構框架 */
+        #canopy-frame {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+            background: 
+                radial-gradient(circle at 50% 30%, transparent 55%, rgba(10, 15, 20, 0.4) 75%, rgba(5, 8, 12, 0.95) 100%),
+                linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, transparent 20%);
+        }
+
+        /* 座艙頂弧線與後視鏡 */
+        .canopy-arch {
+            position: absolute;
+            top: -2vh;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 96vw;
+            height: 80vh;
+            border-top: 18px solid #16191c;
+            border-left: 12px solid #16191c;
+            border-right: 12px solid #16191c;
+            border-radius: 50% 50% 0 0 / 60% 60% 0 0;
+            box-shadow: inset 0 10px 20px rgba(0,0,0,0.8), 0 0 30px rgba(0,0,0,0.9);
+            pointer-events: none;
+        }
+
+        /* 右上方備用指南針/後視鏡 */
+        .rearview-mirror {
+            position: absolute;
+            top: 8%;
+            right: 18%;
+            width: 90px;
+            height: 55px;
+            background: #252a2e;
+            border: 3px solid #454d54;
+            border-radius: 6px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        .mirror-glass {
+            width: 90%;
+            height: 85%;
+            background: linear-gradient(135deg, #1c352d, #08120e);
+            border: 1px solid #00ff66;
+            color: var(--hud-color);
+            font-size: 11px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-shadow: var(--text-glow);
+        }
+
+        /* 中央 HUD 抬頭顯示器 */
+        #hud-container {
+            position: absolute;
+            top: 12%;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 380px;
+            height: 380px;
+            z-index: 12;
+            pointer-events: none;
+        }
+
+        /* HUD 組合玻璃框架 */
+        .hud-glass {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 320px;
+            height: 320px;
+            background: rgba(0, 255, 102, 0.03);
+            border: 3px solid rgba(0, 255, 102, 0.3);
+            border-top: 6px solid rgba(0, 255, 102, 0.6);
+            clip-path: polygon(15% 0%, 85% 0%, 100% 100%, 0% 100%);
+            box-shadow: 0 0 15px rgba(0, 255, 102, 0.15), inset 0 0 20px rgba(0, 255, 102, 0.05);
+        }
+
+        #hud-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 儀表板控制主台 (參照圖片 image_7aaa82.jpg 配置) */
+        #cockpit-dashboard {
+            position: relative;
+            z-index: 20;
+            width: 100%;
+            max-width: 1280px;
+            height: 48vh;
+            min-height: 360px;
+            background: radial-gradient(ellipse at top, #2b3137 0%, #15181b 80%, #0d0f11 100%);
+            border-top: 8px solid #3d464e;
+            border-radius: 40px 40px 0 0;
+            box-shadow: 0 -10px 30px rgba(0,0,0,0.9), inset 0 2px 5px rgba(255,255,255,0.1);
+            display: grid;
+            grid-template-columns: 28% 44% 28%;
+            padding: 12px 20px 5px 20px;
+            gap: 10px;
+        }
+
+        /* 左側儀表區 (傳統類比儀表 + 左 MFD) */
+        .dash-left-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .analog-gauges-row {
+            display: flex;
+            justify-content: space-around;
+            background: #181c20;
+            padding: 6px;
+            border-radius: 8px;
+            border: 1px solid #2d3339;
+        }
+
+        .gauge-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .gauge-title {
+            font-size: 10px;
+            color: #8a96a3;
+            margin-bottom: 2px;
+        }
+
+        canvas.analog-gauge {
+            width: 75px;
+            height: 75px;
+            background: #080a0c;
+            border-radius: 50%;
+            border: 3px solid #3a424a;
+            box-shadow: inset 0 0 8px rgba(0,0,0,0.8);
+        }
+
+        /* MFD 多功能顯示器 */
+        .mfd-box {
+            position: relative;
+            flex-grow: 1;
+            background: var(--mfd-bg);
+            border: 4px solid #2e353c;
+            border-radius: 10px;
+            box-shadow: inset 0 0 15px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.5);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .mfd-header {
+            background: #121619;
+            padding: 3px 8px;
+            font-size: 11px;
+            color: #00ff66;
+            display: flex;
+            justify-content: space-between;
+            border-bottom: 1px solid #262c33;
+        }
+
+        .mfd-screen {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            padding: 8px;
+            font-size: 12px;
+            color: var(--hud-color);
+            text-shadow: var(--text-glow);
+            overflow: hidden;
+        }
+
+        /* 中央 control 區 (UFC Keypad + ADI/HSI) */
+        .dash-center-panel {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+
+        /* UFC 前上控制面板 */
+        .ufc-panel {
+            width: 100%;
+            background: #1a1e22;
+            border: 2px solid #363e46;
+            border-radius: 8px;
+            padding: 6px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .ufc-display {
+            background: #041208;
+            border: 1px solid #00ff66;
+            color: #00ff66;
+            font-family: monospace;
+            font-size: 14px;
+            padding: 4px 10px;
+            display: flex;
+            justify-content: space-between;
+            border-radius: 4px;
+            text-shadow: var(--text-glow);
+        }
+
+        .ufc-buttons {
+            display: grid;
+            grid-template-columns: repeat(6, 1fr);
+            gap: 4px;
+        }
+
+        .ufc-btn {
+            background: #2b323a;
+            border: 1px solid #4a545e;
+            color: #d1d9e0;
+            font-size: 10px;
+            padding: 4px 0;
+            text-align: center;
+            border-radius: 3px;
+            cursor: pointer;
+            box-shadow: 0 2px 0 #15181b;
+        }
+
+        .ufc-btn:active {
+            transform: translateY(2px);
+            box-shadow: none;
+        }
+
+        .center-adi-container {
+            position: relative;
+            width: 100%;
+            flex-grow: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #14171a;
+            border: 2px solid #2b3238;
+            border-radius: 8px;
+        }
+
+        /* 右側儀表區 (右 MFD 地圖 + 發動機儀表) */
+        .dash-right-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        /* 右 MFD：嵌入 OSM Leaflet 動態地圖 */
+        #osm-mfd-map {
+            width: 100%;
+            height: 100%;
+            background: #020804;
+            border-radius: 4px;
+            z-index: 5;
+        }
+
+        /* 機首朝上 (Heading-Up) 地圖旋轉容器：外層裁切、內層放大並旋轉，避免露出空白角落 */
+        .map-rotate-clip {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            border-radius: 4px;
+        }
+
+        .map-rotate-inner {
+            position: absolute;
+            top: -25%;
+            left: -25%;
+            width: 150%;
+            height: 150%;
+            transform-origin: center center;
+            will-change: transform;
+        }
+
+        /* 覆蓋於 OSM 地圖上的戰術資訊線 */
+        .map-overlay-hud {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 500;
+            border: 1px solid rgba(0, 255, 102, 0.4);
+            box-shadow: inset 0 0 10px rgba(0, 255, 102, 0.2);
+        }
+
+        .map-plane-icon {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #00ff66;
+            font-size: 20px;
+            text-shadow: 0 0 8px #00ff66;
+            z-index: 501;
+        }
+
+        /* 控制說明與浮動 UI */
+        #audio-btn {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            background: rgba(18, 22, 26, 0.85);
+            border: 1px solid #00ff66;
+            color: #00ff66;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 12px;
+            cursor: pointer;
+            backdrop-filter: blur(4px);
+            transition: all 0.2s;
+        }
+
+        #audio-btn:hover {
+            background: #00ff66;
+            color: #000;
+        }
+
+        #flight-instruction {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 100;
+            background: rgba(15, 18, 22, 0.85);
+            border: 1px solid #363e46;
+            padding: 10px 14px;
+            border-radius: 8px;
+            font-size: 11px;
+            line-height: 1.6;
+            backdrop-filter: blur(4px);
+            color: #c5d0dc;
+        }
+
+        .key-tag {
+            background: #2d353d;
+            padding: 1px 5px;
+            border-radius: 3px;
+            border: 1px solid #4f5a66;
+            color: #fff;
+        }
+
+        /* ===== 手機觸控操作面板 ===== */
+        #touch-controls {
+            display: none; /* 預設隱藏，偵測到觸控裝置時由 JS 開啟 flex */
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 300;
+            justify-content: space-between;
+            align-items: flex-end;
+            padding: 0 14px 14px 14px;
+            pointer-events: none; /* 容器本身不擋畫面，內部元件各自開啟 */
+        }
+
+        /* 左側：虛擬搖桿 (俯仰 + 滾轉) */
+        .tc-joystick-zone {
+            position: relative;
+            width: 130px;
+            height: 130px;
+            pointer-events: auto;
+            touch-action: none;
+        }
+
+        .tc-joystick-base {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            background: rgba(20, 24, 28, 0.55);
+            border: 2px solid rgba(0, 255, 102, 0.35);
+            backdrop-filter: blur(3px);
+        }
+
+        .tc-joystick-stick {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 54px;
+            height: 54px;
+            margin: -27px 0 0 -27px;
+            border-radius: 50%;
+            background: rgba(0, 255, 102, 0.25);
+            border: 2px solid #00ff66;
+            box-shadow: 0 0 10px rgba(0, 255, 102, 0.4);
+            transition: transform 0.05s linear;
+        }
+
+        /* 右側：油門 + 輔助按鈕 */
+        .tc-right-controls {
+            display: flex;
+            align-items: flex-end;
+            gap: 10px;
+            pointer-events: auto;
+        }
+
+        .tc-throttle-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .tc-throttle-label {
+            font-size: 10px;
+            color: #8a96a3;
+        }
+
+        .tc-throttle-slider {
+            writing-mode: vertical-lr;
+            direction: rtl;
+            width: 34px;
+            height: 130px;
+            accent-color: #00ff66;
+            background: rgba(20, 24, 28, 0.55);
+            border-radius: 8px;
+            border: 1px solid #363e46;
+        }
+
+        .tc-aux-buttons {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 6px;
+        }
+
+        .tc-btn {
+            width: 56px;
+            height: 44px;
+            font-size: 10px;
+            line-height: 1.2;
+            background: rgba(20, 24, 28, 0.75);
+            border: 1px solid #00ff66;
+            color: #00ff66;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+        }
+
+        .tc-btn:active,
+        .tc-btn.active {
+            background: #00ff66;
+            color: #000;
+        }
+
+        /* 觸控模式下適度縮小其他浮動 UI，避免遮擋 */
+        body.touch-mode #flight-instruction { display: none; }
+        body.touch-mode #cockpit-dashboard { height: 42vh; }
+
+        /* 響應式微調 */
+        @media (max-height: 680px) {
+            #cockpit-dashboard { height: 52vh; }
+            canvas.analog-gauge { width: 60px; height: 60px; }
+            .ufc-panel { padding: 3px 6px; }
+        }
+
+        /* ===== 新增：任務切換與過渡動畫層控制樣式 ===== */
+        #sequence-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 9999;
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            transition: opacity 0.5s ease;
+        }
+
+        .main-menu-btn {
+            padding: 14px 28px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #00ff66;
+            background: rgba(10, 15, 20, 0.85);
+            border: 2px solid #00ff66;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(0, 255, 102, 0.4);
+            backdrop-filter: blur(4px);
+            transition: all 0.2s ease;
+            margin-top: 40vh;
+        }
+
+        .main-menu-btn:hover {
+            background: #00ff66;
+            color: #000;
+            box-shadow: 0 0 25px rgba(0, 255, 102, 0.8);
+        }
+
+        .loading-spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid rgba(0, 255, 102, 0.2);
+            border-top: 5px solid #00ff66;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-top: 30vh;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 新增：任務切換流程覆蓋層 (初始載入 main.jpg) -->
+    <div id="sequence-overlay" style="background-image: url('main.jpg');">
+        <button id="start-task-btn" class="main-menu-btn" onclick="startMissionSequence()">開始任務</button>
+    </div>
+
+    <div id="sim-container">
+        <!-- 3D Three.js 渲染畫布 -->
+        <div id="three-canvas"></div>
+
+        <!-- 音效啟動與說明 -->
+        <button id="audio-btn" onclick="toggleAudio()"><i class="fa-solid fa-volume-high"></i> 開啟引擎音效引擎</button>
+
+        <div id="flight-instruction">
+            <strong style="color:#00ff66;">教練機控制 (AT-3/AT-5)</strong><br>
+            俯仰 (Pitch): <span class="key-tag">W</span> / <span class="key-tag">S</span><br>
+            滾轉 (Roll): <span class="key-tag">A</span> / <span class="key-tag">D</span><br>
+            偏航 (Yaw): <span class="key-tag">Q</span> / <span class="key-tag">E</span><br>
+            油門 (Throttle): <span class="key-tag">Shift</span> / <span class="key-tag">Ctrl</span><br>
+            起落架 (Gear): <span class="key-tag">G</span> | 重置: <span class="key-tag">Space</span>
+        </div>
+
+        <!-- 駕駛艙風擋拱框與後視鏡 -->
+        <div id="canopy-frame">
+            <div class="canopy-arch"></div>
+            <div class="rearview-mirror">
+                <div class="mirror-glass">
+                    <i class="fa-solid fa-compass"></i>
+                    <span id="mirror-heading">MAG 045°</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 手機觸控操作面板 (JS 偵測到觸控裝置後才顯示) -->
+        <div id="touch-controls">
+            <div class="tc-joystick-zone" id="tc-joystick-zone">
+                <div class="tc-joystick-base"></div>
+                <div class="tc-joystick-stick" id="tc-joystick-stick"></div>
+            </div>
+            <div class="tc-right-controls">
+                <div class="tc-aux-buttons">
+                    <button class="tc-btn" id="tc-yaw-left"><i class="fa-solid fa-rotate-left"></i>YAW</button>
+                    <button class="tc-btn" id="tc-yaw-right"><i class="fa-solid fa-rotate-right"></i>YAW</button>
+                    <button class="tc-btn" id="tc-gear-btn"><i class="fa-solid fa-down-left-and-up-right-to-center"></i>GEAR</button>
+                    <button class="tc-btn" id="tc-reset-btn"><i class="fa-solid fa-arrows-to-dot"></i>LEVEL</button>
+                </div>
+                <div class="tc-throttle-wrap">
+                    <span class="tc-throttle-label">THR</span>
+                    <input type="range" id="tc-throttle" class="tc-throttle-slider" min="15" max="100" value="65">
+                </div>
+            </div>
+        </div>
+
+        <!-- 中央 HUD 玻璃面板 -->
+        <div id="hud-container">
+            <div class="hud-glass">
+                <canvas id="hud-canvas" width="320" height="320"></canvas>
+            </div>
+        </div>
+
+        <!-- 下方主要儀表控制台 (依據圖片 image_7aaa82.jpg 配置) -->
+        <div id="cockpit-dashboard">
+            
+            <!-- 左側區域：傳統類比儀表 + 左 MFD 飛行系統狀態 -->
+            <div class="dash-left-panel">
+                <div class="analog-gauges-row">
+                    <div class="gauge-card">
+                        <span class="gauge-title">AIRSPEED</span>
+                        <canvas id="gauge-asi" class="analog-gauge" width="100" height="100"></canvas>
+                    </div>
+                    <div class="gauge-card">
+                        <span class="gauge-title">ALTITUDE</span>
+                        <canvas id="gauge-alt" class="analog-gauge" width="100" height="100"></canvas>
+                    </div>
+                    <div class="gauge-card">
+                        <span class="gauge-title">VSI (x1000)</span>
+                        <canvas id="gauge-vsi" class="analog-gauge" width="100" height="100"></canvas>
+                    </div>
+                </div>
+
+                <!-- 左 MFD：數位飛行與系統監測 -->
+                <div class="mfd-box">
+                    <div class="mfd-header">
+                        <span>MFD-1: SYS/PFD</span>
+                        <span id="mfd1-status">NORM</span>
+                    </div>
+                    <div class="mfd-screen" id="mfd1-content">
+                        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div>
+                                <div>N1 RPM: <span id="mfd-rpm" style="color:#fff;">88.5%</span></div>
+                                <div>EGT: <span id="mfd-egt" style="color:#fff;">620°C</span></div>
+                                <div>FF: <span style="color:#fff;">2400 PPH</span></div>
+                                <div>FUEL: <span id="mfd-fuel" style="color:#fff;">3850 LBS</span></div>
+                            </div>
+                            <div>
+                                <div>G-FORCE: <span id="mfd-g" style="color:#fff;">+1.0 G</span></div>
+                                <div>GEAR: <span id="mfd-gear" style="color:#00ff66;">UP</span></div>
+                                <div>FLAPS: <span id="mfd-flaps" style="color:#fff;">AUTO</span></div>
+                                <div>AOA: <span id="mfd-aoa" style="color:#fff;">4.2°</span></div>
+                            </div>
+                        </div>
+                        <hr style="border-color:#1c3d26; margin:6px 0;">
+                        <div style="font-size:10px; color:#00cc52;">
+                            SYSTEM CHECK: OK | HYD 1: 3000 PSI | HYD 2: 3000 PSI<br>
+                            ROCAF AT-5 T-5 BRAVE EAGLE TRAINER MODE
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 中央區域：UFC 前上面板 + 主姿態球/HSI 儀表 -->
+            <div class="dash-center-panel">
+                <div class="ufc-panel">
+                    <div class="ufc-display">
+                        <span id="ufc-comm">COMM1: 251.00</span>
+                        <span id="ufc-mode">NAV / TCN</span>
+                        <span id="ufc-time">10:42:05</span>
+                    </div>
+                    <div class="ufc-buttons">
+                        <div class="ufc-btn">TCN</div>
+                        <div class="ufc-btn">ILS</div>
+                        <div class="ufc-btn">IFF</div>
+                        <div class="ufc-btn">WPT</div>
+                        <div class="ufc-btn">AP</div>
+                        <div class="ufc-btn">CLR</div>
+                    </div>
+                </div>
+
+                <div class="center-adi-container">
+                    <canvas id="gauge-adi" width="180" height="180" style="border-radius:50%; border:4px solid #333a42; background:#000;"></canvas>
+                </div>
+            </div>
+
+            <!-- 右側區域：發動機輔助儀表 + 右 MFD (OSM 動態航圖) -->
+            <div class="dash-right-panel">
+                <div class="analog-gauges-row">
+                    <div class="gauge-card">
+                        <span class="gauge-title">N1 RPM%</span>
+                        <canvas id="gauge-rpm" class="analog-gauge" width="100" height="100"></canvas>
+                    </div>
+                    <div class="gauge-card">
+                        <span class="gauge-title">EGT °C</span>
+                        <canvas id="gauge-egt" class="analog-gauge" width="100" height="100"></canvas>
+                    </div>
+                    <div class="gauge-card">
+                        <span class="gauge-title">FUEL QTY</span>
+                        <canvas id="gauge-fuel" class="analog-gauge" width="100" height="100"></canvas>
+                    </div>
+                </div>
+
+                <!-- 右 MFD：實際 OSM (OpenStreetMap) 戰術動態地圖 -->
+                <div class="mfd-box">
+                    <div class="mfd-header">
+                        <span>MFD-2: TAC MAP (OSM)</span>
+                        <span>ZOOM: 13</span>
+                    </div>
+                    <div style="position:relative; flex-grow:1;">
+                        <div class="map-rotate-clip">
+                            <div class="map-rotate-inner" id="map-rotate-inner">
+                                <div id="osm-mfd-map"></div>
+                            </div>
+                        </div>
+                        <div class="map-overlay-hud">
+                            <i class="fa-solid  map-plane-icon" id="map-plane-marker">⇧</i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        /* --- 全局變數與狀態 --- */
+        let scene, camera, renderer;
+        let leadAircraft, terrainMesh, runwayMesh;
+        let leafletMap, mapMarker;
+        let audioCtx, engineOsc, engineGain, noiseNode;
+        let isAudioActive = false;
+
+        // 岡山基地 (Gangshan Air Base, ROCAF Flight Training Command) 預設經緯度
+        const BASE_LAT = 22.7933;
+        const BASE_LNG = 120.2625;
+
+        // 地理換算常數：1 度緯度固定約 111320 公尺；1 度經度隨緯度變化 (cos 修正)
+        const METERS_PER_DEG_LAT = 111320;
+        const METERS_PER_DEG_LNG = 111320 * Math.cos(THREE.MathUtils.degToRad(BASE_LAT));
+
+        // 真實地形網格設定：20km x 20km 範圍、21x21 取樣點 (對應 Open-Topo-Data SRTM 90m 資料)
+        const TERRAIN_SIZE_M = 20000;
+        const TERRAIN_GRID_N = 21;
+        let terrainReady = false; // 真實地形是否已載入完成 (未完成前用平坦占位地形)
+
+        // 飛行狀態資料模型
+        let flight = {
+            lat: BASE_LAT,
+            lng: BASE_LNG,
+            alt: 4500,       // 呎 (feet)
+            speed: 320,      // 節 (knots)
+            pitch: 0,        // 俯仰 (-90 to +90)
+            roll: 0,         // 滾轉 (-180 to +180)
+            heading: 45,     // 航向 (0 to 360)
+            throttle: 65,    // 油門 %
+            gearDown: false,
+            vsi: 0,          // 垂直爬升率
+            gForce: 1.0,
+            fuel: 3850,      // 磅 (lbs)，初始油量
+            egt: 620         // 排氣溫度 °C
+        };
+        const FUEL_CAPACITY = 3850;
+
+        const keys = {};
+
+        // 觸控搖桿正規化輸入 (-1 ~ 1)，X 對應滾轉、Y 對應俯仰
+        const touchStick = { x: 0, y: 0, active: false };
+
+        /* --- 1. 初始化 Three.js 3D 模擬環境 --- */
+        function initThree() {
+            const container = document.getElementById('three-canvas');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x7ec0ee); // 高空天空藍
+            scene.fog = new THREE.FogExp2(0xb5d8f0, 0.00012);
+
+            camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 60000);
+            camera.position.set(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            // 光源
+            const ambient = new THREE.AmbientLight(0xffffff, 0.65);
+            scene.add(ambient);
+
+            const sun = new THREE.DirectionalLight(0xffffff, 0.85);
+            sun.position.set(2000, 5000, 2000);
+            scene.add(sun);
+
+            create3DTerrain(null); // 先以平坦占位地形啟動，避免等待網路
+            createWingmanJet();
+            loadRealTerrain(); // 非同步抓取真實高程資料，完成後會替換地形網格
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // 創建地表與地形網格
+        // elevGrid 為 null 時建立平坦占位地形；提供 TERRAIN_GRID_N x TERRAIN_GRID_N 高程陣列(公尺)時建立真實地形
+        function create3DTerrain(elevGrid) {
+            const size = TERRAIN_SIZE_M;
+            const segs = TERRAIN_GRID_N - 1;
+            const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+            geo.rotateX(-Math.PI / 2);
+
+            const pos = geo.attributes.position;
+            const baseElev = elevGrid ? elevGrid[Math.floor(TERRAIN_GRID_N / 2)][Math.floor(TERRAIN_GRID_N / 2)] : 0;
+
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                let h = 0;
+                if (elevGrid) {
+                    // 依世界座標 (公尺) 對應到真實高程網格，雙線性內插取樣
+                    const u = ((x + size / 2) / size) * segs;
+                    const v = ((z + size / 2) / size) * segs;
+                    h = bilinearSample(elevGrid, u, v) - baseElev; // 以機場高程為 0 基準
+                }
+                pos.setY(i, h);
+            }
+            geo.computeVertexNormals();
+
+            const mat = new THREE.MeshLambertMaterial({
+                color: 0x3d6e45,
+                wireframe: false
+            });
+
+            const newTerrain = new THREE.Mesh(geo, mat);
+            newTerrain.position.y = 0;
+            scene.add(newTerrain);
+
+            // 若已有舊地形網格 (例如占位地形被真實地形取代)，移除並釋放資源
+            if (terrainMesh) {
+                scene.remove(terrainMesh);
+                terrainMesh.geometry.dispose();
+                terrainMesh.material.dispose();
+            }
+            terrainMesh = newTerrain;
+
+            // 跑道特徵線 (置於機場座標原點，高度貼齊地形基準 0)
+            if (runwayMesh) scene.remove(runwayMesh);
+            const runwayGeo = new THREE.PlaneGeometry(300, 4000);
+            runwayGeo.rotateX(-Math.PI / 2);
+            const runwayMat = new THREE.MeshBasicMaterial({ color: 0x222528 });
+            runwayMesh = new THREE.Mesh(runwayGeo, runwayMat);
+            runwayMesh.position.set(0, 0.5, 0); // 略高於地形避免 z-fighting
+            scene.add(runwayMesh);
+        }
+
+        // 雙線性內插：在高程網格 grid[row][col] 上依浮點座標 (u=col方向, v=row方向) 取值
+        function bilinearSample(grid, u, v) {
+            const maxIdx = TERRAIN_GRID_N - 1;
+            u = Math.max(0, Math.min(maxIdx, u));
+            v = Math.max(0, Math.min(maxIdx, v));
+            const c0 = Math.floor(u), c1 = Math.min(maxIdx, c0 + 1);
+            const r0 = Math.floor(v), r1 = Math.min(maxIdx, r0 + 1);
+            const fu = u - c0, fv = v - r0;
+            const top = grid[r0][c0] * (1 - fu) + grid[r0][c1] * fu;
+            const bottom = grid[r1][c0] * (1 - fu) + grid[r1][c1] * fu;
+            return top * (1 - fv) + bottom * fv;
+        }
+
+        
+        // 非同步載入真實高程資料 (Open-Topo-Data 公開 API，SRTM 90m 解析度)，並以真實地形取代占位地形
+        async function loadRealTerrain() {
+            const statusEl = document.getElementById('terrain-status');
+            try {
+                if (statusEl) statusEl.textContent = '正在載入岡山基地周邊真實地形資料...';
+
+                const halfExtentLatDeg = (TERRAIN_SIZE_M / 2) / METERS_PER_DEG_LAT;
+                const halfExtentLngDeg = (TERRAIN_SIZE_M / 2) / METERS_PER_DEG_LNG;
+                const n = TERRAIN_GRID_N;
+
+                // 產生 n x n 個查詢點 (row 0 = 最北, col 0 = 最西)
+                const points = [];
+                for (let r = 0; r < n; r++) {
+                    const lat = BASE_LAT + halfExtentLatDeg - (r / (n - 1)) * (2 * halfExtentLatDeg);
+                    for (let c = 0; c < n; c++) {
+                        const lng = BASE_LNG - halfExtentLngDeg + (c / (n - 1)) * (2 * halfExtentLngDeg);
+                        points.push({ r, c, lat, lng });
+                    }
+                }
+
+                const elevGrid = Array.from({ length: n }, () => new Array(n).fill(0));
+
+                // Open-Topo-Data 限制：每次請求最多 100 點、每秒最多 1 次請求
+                const BATCH = 100;
+                for (let i = 0; i < points.length; i += BATCH) {
+                    const batch = points.slice(i, i + BATCH);
+                    const locStr = batch.map(p => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join('|');
+                    const res = await fetch(`https://api.opentopodata.org/v1/srtm90m?locations=${locStr}`);
+                    if (!res.ok) throw new Error(`高程 API 回應錯誤: ${res.status}`);
+                    const data = await res.json();
+                    if (data.status !== 'OK' || !Array.isArray(data.results)) throw new Error('高程 API 資料格式異常');
+
+                    data.results.forEach((result, idx) => {
+                        const p = batch[idx];
+                        elevGrid[p.r][p.c] = (result && typeof result.elevation === 'number') ? result.elevation : 0;
+                    });
+
+                    // 尊重速率限制，批次之間間隔 1.1 秒
+                    if (i + BATCH < points.length) await new Promise(r => setTimeout(r, 1100));
+                }
+
+                create3DTerrain(elevGrid);
+                terrainReady = true;
+                if (statusEl) {
+                    statusEl.textContent = '真實地形載入完成 (SRTM 90m)';
+                    setTimeout(() => statusEl.style.opacity = '0', 2000);
+                }
+            } catch (err) {
+                console.warn('真實地形載入失敗，使用程序生成地形代替:', err);
+                create3DTerrain(generateFallbackElevationGrid());
+                terrainReady = true;
+                if (statusEl) {
+                    statusEl.textContent = '無法連線高程資料伺服器，改用模擬地形';
+                    setTimeout(() => statusEl.style.opacity = '0', 3000);
+                }
+            }
+        }
+
+        // 高程 API 無法連線時的備用程序生成地形 (仍以相同網格結構產生，維持資料流一致)
+        function generateFallbackElevationGrid() {
+            const n = TERRAIN_GRID_N;
+            const grid = Array.from({ length: n }, () => new Array(n).fill(0));
+            for (let r = 0; r < n; r++) {
+                for (let c = 0; c < n; c++) {
+                    const nx = (c - n / 2), nz = (r - n / 2);
+                    grid[r][c] = Math.sin(nx * 0.3) * Math.cos(nz * 0.3) * 80 + 20;
+                }
+            }
+            return grid;
+        }
+
+        // 創建前長機 (國造 AT-3 / AT-5 藍紅白經典亮眼塗裝教練機)
+        function createWingmanJet() {
+            leadAircraft = new THREE.Group();
+
+            // 主機身
+            const fuselageGeo = new THREE.ConeGeometry(2.2, 22, 12);
+            fuselageGeo.rotateX(Math.PI / 2);
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.3 });
+            const body = new THREE.Mesh(fuselageGeo, whiteMat);
+            leadAircraft.add(body);
+
+            // 主翼 (藍色底 + 紅條紋)
+            const wingGeo = new THREE.BoxGeometry(17, 0.4, 5.5);
+            const blueMat = new THREE.MeshStandardMaterial({ color: 0x0038a8 });
+            const wings = new THREE.Mesh(wingGeo, blueMat);
+            wings.position.set(0, 0, 2);
+            leadAircraft.add(wings);
+
+            // 翼尖紅線與副油箱
+            const tipGeo = new THREE.BoxGeometry(2.2, 0.5, 5.6);
+            const redMat = new THREE.MeshStandardMaterial({ color: 0xce1126 });
+            const leftTip = new THREE.Mesh(tipGeo, redMat);
+            leftTip.position.set(8.5, 0, 2);
+            const rightTip = new THREE.Mesh(tipGeo, redMat);
+            rightTip.position.set(-8.5, 0, 2);
+            leadAircraft.add(leftTip);
+            leadAircraft.add(rightTip);
+
+            // 雙座艙罩玻璃
+            const canopyGeo = new THREE.SphereGeometry(1.4, 16, 16);
+            canopyGeo.scale(1, 1.2, 3);
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0x112233, metalness: 0.9, roughness: 0.1, transparent: true, opacity: 0.7 });
+            const canopy = new THREE.Mesh(canopyGeo, glassMat);
+            canopy.position.set(0, 1.8, -1);
+            leadAircraft.add(canopy);
+
+            // 垂直尾翼
+            const tailGeo = new THREE.BoxGeometry(0.4, 4.5, 4);
+            const tail = new THREE.Mesh(tailGeo, redMat);
+            tail.position.set(0, 2.8, -8.5);
+            leadAircraft.add(tail);
+
+            // 長機初始相對編隊位置 (右前方 120 米)
+            leadAircraft.position.set(70, 15, -130);
+            scene.add(leadAircraft);
+        }
+
+        /* --- 2. 初始化 OpenStreetMap (OSM) 動態地圖 --- */
+        function initOSMMap() {
+            // Leaflet 地圖嵌入右側 MFD
+            leafletMap = L.map('osm-mfd-map', {
+                zoomControl: false,
+                attributionControl: false
+            }).setView([flight.lat, flight.lng], 13);
+
+            // 使用標準 OpenStreetMap Tile 圖層
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 18,
+                subdomains: ['a', 'b', 'c']
+            }).addTo(leafletMap);
+
+            // 旋轉容器將地圖放大到 150%，需要重新計算尺寸避免瓦片圖顯示不全
+            setTimeout(() => leafletMap.invalidateSize(), 100);
+        }
+
+        function updateOSMMap() {
+            if (!leafletMap) return;
+            // 經緯度隨飛行距離更新
+            const speedInDegrees = (flight.speed * 0.0000005);
+            const radHeading = THREE.MathUtils.degToRad(flight.heading);
+
+            flight.lat += Math.cos(radHeading) * speedInDegrees;
+            flight.lng += Math.sin(radHeading) * speedInDegrees;
+
+            // 定位地圖中央
+            leafletMap.panTo([flight.lat, flight.lng], { animate: false });
+
+            // 機首朝上 (Heading-Up)：旋轉地圖本身，飛機圖示永遠指向正上方
+            const rotator = document.getElementById('map-rotate-inner');
+            if (rotator) {
+                rotator.style.transform = `rotate(${-flight.heading}deg)`;
+            }
+        }
+
+        /* --- 3. 類比儀表板繪製 (HTML5 Canvas) --- */
+        function drawAnalogGauges() {
+            // 繪製空速表 ASI
+            const asiCanvas = document.getElementById('gauge-asi');
+            if (asiCanvas) {
+                const ctx = asiCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 100, 100);
+                drawGaugeFace(ctx, 'KNOTS');
+                drawNeedle(ctx, (flight.speed / 600) * Math.PI * 1.6 - Math.PI * 0.8);
+            }
+
+            // 繪製高度表 ALT
+            const altCanvas = document.getElementById('gauge-alt');
+            if (altCanvas) {
+                const ctx = altCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 100, 100);
+                drawGaugeFace(ctx, 'ALT FT');
+                drawNeedle(ctx, ((flight.alt % 1000) / 1000) * Math.PI * 2);
+            }
+
+            // 繪製垂直上升率 VSI
+            const vsiCanvas = document.getElementById('gauge-vsi');
+            if (vsiCanvas) {
+                const ctx = vsiCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 100, 100);
+                drawGaugeFace(ctx, 'VSI');
+                drawNeedle(ctx, (flight.vsi / 6000) * Math.PI * 0.8);
+            }
+
+            // 繪製發動機 RPM 表
+            const rpmCanvas = document.getElementById('gauge-rpm');
+            if (rpmCanvas) {
+                const ctx = rpmCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 100, 100);
+                drawGaugeFace(ctx, 'RPM%');
+                drawNeedle(ctx, (flight.throttle / 100) * Math.PI * 1.4 - Math.PI * 0.7);
+            }
+
+            // 繪製發動機 EGT 溫度表
+            const egtCanvas = document.getElementById('gauge-egt');
+            if (egtCanvas) {
+                const ctx = egtCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 100, 100);
+                drawGaugeFace(ctx, 'EGT');
+                drawNeedle(ctx, ((flight.egt - 300) / 700) * Math.PI * 1.4 - Math.PI * 0.7);
+            }
+
+            // 繪製油量表 FUEL
+            const fuelCanvas = document.getElementById('gauge-fuel');
+            if (fuelCanvas) {
+                const ctx = fuelCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 100, 100);
+                drawGaugeFace(ctx, 'FUEL');
+                drawNeedle(ctx, (flight.fuel / FUEL_CAPACITY) * Math.PI * 1.4 - Math.PI * 0.7);
+            }
+
+            // 繪製中央主姿態球 ADI
+            drawADI();
+        }
+
+        function drawGaugeFace(ctx, label) {
+            ctx.save();
+            ctx.translate(50, 50);
+            ctx.fillStyle = '#101418';
+            ctx.beginPath();
+            ctx.arc(0, 0, 45, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#414a52';
+            ctx.stroke();
+
+            ctx.fillStyle = '#8a96a3';
+            ctx.font = '9px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, 0, 25);
+            ctx.restore();
+        }
+
+        function drawNeedle(ctx, angle) {
+            ctx.save();
+            ctx.translate(50, 50);
+            ctx.rotate(angle);
+            ctx.strokeStyle = '#ff3333';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(0, 5);
+            ctx.lineTo(0, -38);
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0, 0, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // 中央姿態球 (ADI) 畫布繪製
+        function drawADI() {
+            const canvas = document.getElementById('gauge-adi');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+            const cx = w / 2;
+            const cy = h / 2;
+
+            ctx.clearRect(0, 0, w, h);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, cx - 4, 0, Math.PI * 2);
+            ctx.clip();
+
+            // 天空與大地旋轉 (根據 俯仰 & 滾轉)
+            ctx.translate(cx, cy);
+            ctx.rotate(-THREE.MathUtils.degToRad(flight.roll));
+            const pitchOffset = flight.pitch * 2.2;
+
+            // 天空 (藍色)
+            ctx.fillStyle = '#1c75bc';
+            ctx.fillRect(-w, -h * 2 + pitchOffset, w * 2, h * 2);
+
+            // 大地 (棕色)
+            ctx.fillStyle = '#8c6239';
+            ctx.fillRect(-w, pitchOffset, w * 2, h * 2);
+
+            // 地平線分界線
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-w, pitchOffset);
+            ctx.lineTo(w, pitchOffset);
+            ctx.stroke();
+
+            ctx.restore();
+
+            // 准星十字 (固定於中心)
+            ctx.strokeStyle = '#00ff66';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(cx - 30, cy); ctx.lineTo(cx - 10, cy);
+            ctx.moveTo(cx + 10, cy); ctx.lineTo(cx + 30, cy);
+            ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10);
+            ctx.stroke();
+        }
+
+        /* --- 4. 繪製綠色抬頭顯示器 (HUD) --- */
+        function drawHUD() {
+            const canvas = document.getElementById('hud-canvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+            ctx.strokeStyle = '#00ff66';
+            ctx.fillStyle = '#00ff66';
+            ctx.lineWidth = 1.5;
+            ctx.font = '12px monospace';
+
+            // 左側空速數據
+            ctx.fillText(`C ${Math.round(flight.speed)}`, 35, h / 2);
+            ctx.strokeRect(25, h / 2 - 12, 45, 20);
+
+            // 右側高度數據
+            ctx.fillText(`B ${Math.round(flight.alt)}`, w - 75, h / 2);
+            ctx.strokeRect(w - 80, h / 2 - 12, 55, 20);
+
+            // 頂部方位角航向帶 (Heading Tape)
+            const hdg = Math.round(flight.heading);
+            ctx.fillText(`HDG: ${hdg.toString().padStart(3, '0')}°`, w / 2 - 35, 45);
+
+            // 飛行路徑向量指示器 (FPM / VV Reticle)
+            const fpmX = w / 2 + (flight.roll * 0.8);
+            const fpmY = h / 2 - (flight.pitch * 2.5);
+
+            ctx.beginPath();
+            ctx.arc(fpmX, fpmY, 8, 0, Math.PI * 2);
+            ctx.moveTo(fpmX - 14, fpmY); ctx.lineTo(fpmX - 8, fpmY);
+            ctx.moveTo(fpmX + 8, fpmY); ctx.lineTo(fpmX + 14, fpmY);
+            ctx.moveTo(fpmX, fpmY - 14); ctx.lineTo(fpmX, fpmY - 8);
+            ctx.stroke();
+
+            // 俯仰梯線 (Pitch Ladder)
+            ctx.save();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(-THREE.MathUtils.degToRad(flight.roll));
+
+            for (let p = -30; p <= 30; p += 10) {
+                if (p === 0) continue;
+                const y = - (p - flight.pitch) * 3.5;
+                if (y > -110 && y < 110) {
+                    ctx.beginPath();
+                    ctx.moveTo(-35, y); ctx.lineTo(-15, y);
+                    ctx.moveTo(15, y); ctx.lineTo(35, y);
+                    ctx.stroke();
+                    ctx.fillText(`${p}`, 40, y + 4);
+                }
+            }
+            ctx.restore();
+        }
+
+        /* --- 5. 音效合成器 (Web Audio API Engine Sound) --- */
+        function toggleAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+                // 發動機低頻噴氣低鳴
+                engineOsc = audioCtx.createOscillator();
+                engineGain = audioCtx.createGain();
+
+                engineOsc.type = 'sawtooth';
+                engineOsc.frequency.setValueAtTime(60, audioCtx.currentTime);
+
+                engineGain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+
+                engineOsc.connect(engineGain);
+                engineGain.connect(audioCtx.destination);
+                engineOsc.start();
+
+                document.getElementById('audio-btn').style.background = '#00ff66';
+                document.getElementById('audio-btn').style.color = '#000';
+                document.getElementById('audio-btn').innerHTML = '<i class="fa-solid fa-volume-low"></i> 引擎音效運作中';
+                isAudioActive = true;
+            } else {
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                } else {
+                    audioCtx.suspend();
+                }
+            }
+        }
+
+        function updateAudioPitch() {
+            if (isAudioActive && engineOsc) {
+                const freq = 50 + (flight.throttle * 1.8);
+                engineOsc.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.1);
+            }
+        }
+
+        /* --- 6. 飛行物理與控制系統 --- */
+        function updateFlightPhysics() {
+            // 油門調整
+            if (keys['ShiftLeft'] || keys['ShiftRight']) flight.throttle = Math.min(100, flight.throttle + 0.4);
+            if (keys['ControlLeft'] || keys['ControlRight']) flight.throttle = Math.max(15, flight.throttle - 0.4);
+
+            // 空速趨近油門
+            const targetSpeed = flight.throttle * 5.2;
+            flight.speed += (targetSpeed - flight.speed) * 0.02;
+
+            // 桿位操控 (Pitch, Roll, Yaw)
+            if (keys['KeyW']) flight.pitch -= 0.6; // 俯角
+            if (keys['KeyS']) flight.pitch += 0.6; // 仰角
+            if (keys['KeyA']) flight.roll -= 1.1;  // 左滾轉
+            if (keys['KeyD']) flight.roll += 1.1;  // 右滾轉
+            if (keys['KeyQ']) flight.heading -= 0.4; // 左偏航
+            if (keys['KeyE']) flight.heading += 0.4; // 右偏航
+
+            // 觸控搖桿輸入 (與鍵盤同幅度，前推=俯衝、後拉=拉起，比照真實駕駛桿手感)
+            if (touchStick.active) {
+                flight.pitch += touchStick.y * 0.6;
+                flight.roll += touchStick.x * 1.1;
+            }
+
+            if (keys['KeyG']) {
+                flight.gearDown = !flight.gearDown;
+                keys['KeyG'] = false; // 防止重複切換
+            }
+
+            if (keys['Space']) {
+                flight.pitch = 0;
+                flight.roll = 0;
+            }
+
+            // 自然阻尼與姿勢校正
+            flight.roll *= 0.985;
+            flight.pitch *= 0.985;
+
+            // 姿態角範圍限制 (俯仰 -85~85 度、滾轉 -180~180 度)
+            flight.pitch = Math.max(-85, Math.min(85, flight.pitch));
+            flight.roll = Math.max(-180, Math.min(180, flight.roll));
+
+            // 環狀航向角限制 (0~360)
+            if (flight.heading < 0) flight.heading += 360;
+            if (flight.heading >= 360) flight.heading -= 360;
+
+            // 高度與升降率
+            flight.vsi = flight.pitch * flight.speed * 0.8;
+            flight.alt += flight.vsi * 0.016;
+            flight.alt = Math.max(100, flight.alt); // 最低安全高度
+
+            // 燃油消耗 (依油門百分比換算每秒耗油磅數，60fps 時基)
+            const fuelFlowPph = 1400 + flight.throttle * 15.4; // 約 1400~2940 PPH
+            flight.fuel = Math.max(0, flight.fuel - (fuelFlowPph / 3600) / 60);
+
+            // 排氣溫度隨油門變化並帶有平滑過渡
+            const targetEgt = 400 + flight.throttle * 3.5;
+            flight.egt += (targetEgt - flight.egt) * 0.03;
+
+            // 更新 3D 相機姿態
+            const rollRad = THREE.MathUtils.degToRad(flight.roll);
+            const pitchRad = THREE.MathUtils.degToRad(flight.pitch);
+            const headingRad = THREE.MathUtils.degToRad(flight.heading);
+
+            camera.rotation.order = 'YXZ';
+            camera.rotation.y = -headingRad;
+            camera.rotation.x = pitchRad;
+            camera.rotation.z = -rollRad;
+
+            camera.position.y = flight.alt * 0.3; // 高度比例換算為 3D 世界單位
+
+            // 依航向與空速推算水平位移 (節 -> 3D 世界單位/影格)
+            // 1 節 ≈ 0.5144 m/s；乘上時間步 (1/60s) 再依場景比例縮放
+            const moveScale = flight.speed * 0.514 * (1 / 60) * 3.0;
+            camera.position.x += Math.sin(headingRad) * moveScale;
+            camera.position.z -= Math.cos(headingRad) * moveScale;
+
+            // 長機動態跟隨 (保持編隊飛行)
+            const time = Date.now() * 0.0012;
+            const forwardX = Math.sin(headingRad) * 140;
+            const forwardZ = -Math.cos(headingRad) * 140;
+
+            leadAircraft.position.x = camera.position.x + forwardX + Math.cos(time) * 10;
+            leadAircraft.position.z = camera.position.z + forwardZ + Math.sin(time) * 10;
+            leadAircraft.position.y = camera.position.y + 15 + Math.sin(time * 2) * 3;
+            leadAircraft.rotation.y = -headingRad;
+            leadAircraft.rotation.z = Math.sin(time) * 0.1;
+        }
+
+        // 更新 MFD 儀表面板數據文本
+        function updateDashboardUI() {
+            document.getElementById('mfd-rpm').innerText = `${Math.round(flight.throttle * 0.95)}%`;
+            document.getElementById('mfd-egt').innerText = `${Math.round(flight.egt)}°C`;
+            document.getElementById('mfd-gear').innerText = flight.gearDown ? 'DOWN' : 'UP';
+            document.getElementById('mfd-gear').style.color = flight.gearDown ? '#ff3333' : '#00ff66';
+            document.getElementById('mfd-g').innerText = `+${(1.0 + Math.abs(flight.pitch) * 0.05).toFixed(1)} G`;
+            document.getElementById('mirror-heading').innerText = `MAG ${Math.round(flight.heading).toString().padStart(3, '0')}°`;
+
+            const fuelEl = document.getElementById('mfd-fuel');
+            if (fuelEl) {
+                fuelEl.innerText = `${Math.round(flight.fuel)} LBS`;
+                fuelEl.style.color = flight.fuel < 500 ? '#ff3333' : '#fff';
+            }
+        }
+
+        /* --- 7. 事件監聽與主循環 --- */
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (leafletMap) leafletMap.invalidateSize();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            updateFlightPhysics();
+            updateOSMMap();
+            drawAnalogGauges();
+            drawHUD();
+            updateDashboardUI();
+            updateAudioPitch();
+
+            renderer.render(scene, camera);
+        }
+
+        /* --- 8. 手機觸控操作面板 --- */
+        function initTouchControls() {
+            const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+            const panel = document.getElementById('touch-controls');
+            if (!isTouchDevice) {
+                panel.style.display = 'none';
+                return;
+            }
+            panel.style.display = 'flex';
+            document.body.classList.add('touch-mode');
+
+            // --- 虛擬搖桿 (俯仰 + 滾轉) ---
+            const zone = document.getElementById('tc-joystick-zone');
+            const stick = document.getElementById('tc-joystick-stick');
+            const radius = 40; // 搖桿可移動半徑 (px)
+            let activeTouchId = null;
+
+            function moveStick(clientX, clientY) {
+                const rect = zone.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                let dx = clientX - cx;
+                let dy = clientY - cy;
+                const dist = Math.min(Math.hypot(dx, dy), radius);
+                const angle = Math.atan2(dy, dx);
+                dx = Math.cos(angle) * dist;
+                dy = Math.sin(angle) * dist;
+                stick.style.transform = `translate(${dx}px, ${dy}px)`;
+                touchStick.x = dx / radius;
+                touchStick.y = dy / radius;
+                touchStick.active = true;
+            }
+
+            function resetStick() {
+                stick.style.transform = 'translate(0px, 0px)';
+                touchStick.x = 0;
+                touchStick.y = 0;
+                touchStick.active = false;
+                activeTouchId = null;
+            }
+
+            zone.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                const t = e.changedTouches[0];
+                activeTouchId = t.identifier;
+                moveStick(t.clientX, t.clientY);
+            }, { passive: false });
+
+            zone.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                for (const t of e.changedTouches) {
+                    if (t.identifier === activeTouchId) moveStick(t.clientX, t.clientY);
+                }
+            }, { passive: false });
+
+            zone.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                for (const t of e.changedTouches) {
+                    if (t.identifier === activeTouchId) resetStick();
+                }
+            }, { passive: false });
+
+            // --- 油門滑桿 (直接對應數值，不經過 keys 系統) ---
+            const throttleSlider = document.getElementById('tc-throttle');
+            throttleSlider.addEventListener('input', () => {
+                flight.throttle = Number(throttleSlider.value);
+            });
+
+            // --- 偏航按鈕 (比照按住 Q / E) ---
+            const bindHold = (id, keyCode) => {
+                const btn = document.getElementById(id);
+                const press = (e) => { e.preventDefault(); keys[keyCode] = true; btn.classList.add('active'); };
+                const release = (e) => { e.preventDefault(); keys[keyCode] = false; btn.classList.remove('active'); };
+                btn.addEventListener('touchstart', press, { passive: false });
+                btn.addEventListener('touchend', release, { passive: false });
+                btn.addEventListener('touchcancel', release, { passive: false });
+            };
+            bindHold('tc-yaw-left', 'KeyQ');
+            bindHold('tc-yaw-right', 'KeyE');
+
+            // --- 起落架切換 ---
+            document.getElementById('tc-gear-btn').addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                flight.gearDown = !flight.gearDown;
+            }, { passive: false });
+
+            // --- 姿態歸零 (比照 Space) ---
+            document.getElementById('tc-reset-btn').addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                flight.pitch = 0;
+                flight.roll = 0;
+            }, { passive: false });
+        }
+
+        /* --- 9. 新增：任務切換與載入流程控制函數 --- */
+        function startMissionSequence() {
+            const overlay = document.getElementById('sequence-overlay');
+            const btn = document.getElementById('start-task-btn');
+            
+            // 隱藏按鈕，顯示起飛圖片 (takeoff.jpg) 6 秒
+            btn.style.display = 'none';
+            overlay.style.backgroundImage = "url('takeoff.jpg')";
+            
+            setTimeout(() => {
+                // 6 秒後切換至載入圖片 (loading.jpg) 並加入加載動畫圖示 6 秒
+                overlay.style.backgroundImage = "url('loading.jpg')";
+                overlay.innerHTML = '<div class="loading-spinner"></div>';
+                
+                setTimeout(() => {
+                    // 6 秒後漸隱並隱藏覆蓋層，切換至原駕駛艙畫面
+                    overlay.style.opacity = '0';
+                    setTimeout(() => {
+                        overlay.style.display = 'none';
+                    }, 500);
+                }, 6000);
+            }, 6000);
+        }
+
+        // 初始化所有組件
+        window.onload = () => {
+            initThree();
+            initOSMMap();
+            initTouchControls();
+
+            window.addEventListener('keydown', (e) => keys[e.code] = true);
+            window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+            animate();
+        };
+    </script>
+</body>
+</html>
